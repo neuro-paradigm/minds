@@ -1,0 +1,13 @@
+{
+  "name": "minds-hub",   // must be the Worker's name in Cloudflare, or the automatic build fails
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  // The page's address. Cloudflare creates the DNS record and the certificate on the first deploy.
+  "routes": [{ "pattern": "minds.neuroparadigm.in", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  // run_worker_first: every request goes through worker.js, also the one for the page itself.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  // The login of the models is not here: it is set in Cloudflare as two secrets (README.md).
+  "vars": { "MINDS_URL": "https://api.neuroparadigm.in" }
+}
