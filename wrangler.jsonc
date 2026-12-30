@@ -1,5 +1,5 @@
 {
-  "name": "minds-hub",   // must be the Worker's name in Cloudflare, or the automatic build fails
+  "name": "minds",   // must be the Worker's name in Cloudflare, or the automatic build fails
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   // The page's address. Cloudflare creates the DNS record and the certificate on the first deploy.
