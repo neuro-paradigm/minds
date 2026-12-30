@@ -83,6 +83,8 @@ function problem(status, service) {
 }
 
 async function live(env, method, path, { headers = {}, ...init } = {}) {
+  const missing = ['MINDS_USER', 'MINDS_PASS'].filter(name => !env[name]);   // the page still opens; only the models are off
+  if (missing.length) throw new LiveError(`The models are not connected right now: ${missing.join(' and ')} is not set in Cloudflare.`);
   try {
     const res = await fetch(env.MINDS_URL + path, {
       method, redirect: 'manual', ...init,
@@ -192,8 +194,7 @@ async function answer(request, env) {
     return new Response(null, { status: 301, headers: { Location: url.href } });
   }
   const open = !env.PAGE_USER && !env.PAGE_PASS;   // only one of the two is a mistake, not an open page
-  const needed = ['MINDS_USER', 'MINDS_PASS', ...(open ? [] : ['PAGE_USER', 'PAGE_PASS'])];
-  if (needed.some(name => !env[name])) return new Response('This page is not set up yet.\n', { status: 503 });
+  if (!open && !(env.PAGE_USER && env.PAGE_PASS)) return new Response('This page is not set up yet.\n', { status: 503 });
   if (!open && !await loggedIn(request, env)) {
     return new Response('Login needed.\n', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="MINDS", charset="UTF-8"' } });
   }
