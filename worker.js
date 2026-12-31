@@ -14,6 +14,7 @@
 import sample from './schizoeye_sample.json';
 
 const MAX_UPLOAD = 100 * 1000 * 1000;   // Cloudflare's own limit on the Free and Pro plans
+const POSE = '/pose/1.5.0/';   // these files never change: a new version gets a new folder
 const NOT_LIVE = 'The MRI model is not on the live server yet.';
 
 // ---------------------------------------------------------------- live result -> what the page draws
@@ -202,6 +203,7 @@ async function unlock(request, env, url) {
 async function route(request, env, url) {
   const get = request.method === 'GET', path = url.pathname;
   if (get && (path === '/' || path === '/index.html')) return env.ASSETS.fetch(new Request(new URL('/', url)));
+  if (get && path.startsWith(POSE)) return env.ASSETS.fetch(request);   // the live camera's body tracker
   if (get && path === '/healthz') return new Response('ok\n');   // tells the page that this address is its gateway
 
   if (path === '/unlock' && (get || request.method === 'POST')) {
@@ -254,7 +256,8 @@ async function answer(request, env) {
 export default {
   async fetch(request, env) {
     const made = await answer(request, env), res = new Response(made.body, made);   // a copy: its headers can be changed
-    res.headers.set('Cache-Control', 'no-store');
+    const fixed = [200, 304].includes(made.status) && new URL(request.url).pathname.startsWith(POSE);
+    res.headers.set('Cache-Control', fixed ? 'public, max-age=31536000, immutable' : 'no-store');
     res.headers.set('Strict-Transport-Security', 'max-age=31536000');
     res.headers.set('X-Content-Type-Options', 'nosniff');
     res.headers.set('X-Frame-Options', 'DENY');
