@@ -4,7 +4,9 @@
 //
 // Cloudflare secrets:
 //   MINDS_USER, MINDS_PASS   the login of the live models. It never reaches the browser. Until both are set,
-//                            the Worker answers nothing but "not set up".
+//                            the page opens but every model shows as unreachable.
+//   RUN_PASS                 the password for running a model. Everyone can look around; without this password
+//                            nobody can run anything, also not while it is not set.
 //   PAGE_USER, PAGE_PASS     optional: a login for opening the page. With neither, the page is open to everyone.
 //
 // The live services have one call, POST /score, with a flat result. The page was made for the laptop servers
@@ -157,20 +159,54 @@ async function score(request, env, service) {
 const json = (status, data) => Response.json(data, { status });
 const base64 = text => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
-async function loggedIn(request, env) {
+async function same(given, expected) {   // takes equally long however much of it is right
   // Hashing first gives both sides one length, which timingSafeEqual needs.
   const hash = text => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  const [given, expected] = await Promise.all([
-    hash(request.headers.get('Authorization') || ''),
-    hash('Basic ' + base64(`${env.PAGE_USER}:${env.PAGE_PASS}`)),
-  ]);
-  return crypto.subtle.timingSafeEqual(given, expected);
+  return crypto.subtle.timingSafeEqual(...await Promise.all([hash(given), hash(expected)]));
+}
+
+const loggedIn = (request, env) =>
+  same(request.headers.get('Authorization') || '', 'Basic ' + base64(`${env.PAGE_USER}:${env.PAGE_PASS}`));
+
+// ---------------------------------------------------------------- the password for running a model
+// The right password gets the browser a cookie: the time it ends, signed with the password. Nothing is stored
+// here, page scripts cannot read it, and changing RUN_PASS ends every cookie at once.
+const OPEN_FOR = 12 * 3600 * 1000;
+const NO_PASSWORD = 'Running the models is locked: no password has been set yet (RUN_PASS in Cloudflare).';
+
+async function sign(env, until) {
+  const bytes = text => new TextEncoder().encode(text);
+  const key = await crypto.subtle.importKey('raw', bytes(env.RUN_PASS), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes(`run until ${until}`)))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function mayRun(request, env) {
+  const [, until, signature] = /(?:^|;\s*)run=(\d{1,15})\.([0-9a-f]{64})(?:;|$)/.exec(request.headers.get('Cookie') || '') || [];
+  return Number(until) > Date.now() && same(signature, await sign(env, until));
+}
+
+async function unlock(request, env, url) {
+  if (env.TRIES) {   // guessing: ten tries a minute from one address
+    const { success } = await env.TRIES.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
+    if (!success) return json(429, { detail: 'Too many tries. Wait a minute, then try again.' });
+  }
+  if (!(Number(request.headers.get('Content-Length')) <= 2000)) return json(413, { detail: 'That is too long for a password.' });
+  const { password } = parse(await request.text());
+  if (typeof password !== 'string' || !await same(password, env.RUN_PASS)) return json(401, { detail: 'That password is not right.', locked: true });
+  const until = Date.now() + OPEN_FOR, res = json(200, { unlocked: true });
+  res.headers.set('Set-Cookie', `run=${until}.${await sign(env, until)}; Path=/; HttpOnly; SameSite=Strict${url.protocol === 'https:' ? '; Secure' : ''}`);
+  return res;
 }
 
 async function route(request, env, url) {
   const get = request.method === 'GET', path = url.pathname;
   if (get && (path === '/' || path === '/index.html')) return env.ASSETS.fetch(new Request(new URL('/', url)));
   if (get && path === '/healthz') return new Response('ok\n');   // tells the page that this address is its gateway
+
+  if (path === '/unlock' && (get || request.method === 'POST')) {
+    if (!env.RUN_PASS) return json(503, { detail: NO_PASSWORD });
+    return get ? json(200, { unlocked: await mayRun(request, env) }) : unlock(request, env, url);
+  }
 
   const [, service, rest] = /^\/([^/]+)(\/.*)$/.exec(path) || [];
   if (service === 'asd-mri') {
@@ -183,7 +219,11 @@ async function route(request, env, url) {
   }
   if (get && path === '/schizoeye/sample') return json(200, sample);
   if (get && path === '/schizoeye/features') return json(200, { features: Object.keys(sample.features) });
-  if (model && request.method === 'POST' && rest === model.post) return score(request, env, service);
+  if (model && request.method === 'POST' && rest === model.post) {
+    if (!env.RUN_PASS) return json(503, { detail: NO_PASSWORD });
+    if (!await mayRun(request, env)) return json(401, { detail: 'Enter the password to run the models.', locked: true });
+    return score(request, env, service);
+  }
   return json(404, { detail: `Nothing at ${path}.` });
 }
 
