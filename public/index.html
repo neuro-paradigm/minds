@@ -750,7 +750,7 @@
         if (right) box.close(); else field.select();
       };
       const box = h('dialog', { class: 'ask', 'aria-labelledby': 'askTitle' }, h('form', { onsubmit: send },
-        h('h2', { id: 'askTitle' }, 'Enter the password'), h('p', {}, 'You need it to run a model. This browser then stays unlocked for up to 12 hours.'),
+        h('h2', { id: 'askTitle' }, 'Enter the password'), h('p', {}, 'You need it to run a model. This browser then stays unlocked for 1 hour.'),
         h('label', { for: 'runPass' }, 'Password'), field, wrong,
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => box.close() }, 'Cancel'), go)));
       box.addEventListener('close', () => { box.remove(); done(right); });

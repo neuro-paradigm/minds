@@ -24,6 +24,6 @@ Never put the login or the password in a file here.
 
 ## Good to know
 
-- Everyone who has the address can look around; running a model asks for `RUN_PASS`. A browser that gave it can run models for 12 hours, or until it is closed. To change the password, change the secret: everyone is then asked again.
+- Everyone who has the address can look around; running a model asks for `RUN_PASS`. A browser that gave it can run models for one hour, or until it is closed. To change the password, change the secret: everyone is then asked again.
 - To ask for a login before the page opens at all, add two more secrets: `PAGE_USER` and `PAGE_PASS`.
 - Uploads can be up to 100 MB. Files go through Cloudflare to the models' server; this Worker does not store them.

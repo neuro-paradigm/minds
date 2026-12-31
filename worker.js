@@ -171,7 +171,7 @@ const loggedIn = (request, env) =>
 // ---------------------------------------------------------------- the password for running a model
 // The right password gets the browser a cookie: the time it ends, signed with the password. Nothing is stored
 // here, page scripts cannot read it, and changing RUN_PASS ends every cookie at once.
-const OPEN_FOR = 12 * 3600 * 1000;
+const OPEN_FOR = 3600 * 1000;   // one hour
 const NO_PASSWORD = 'Running the models is locked: no password has been set yet (RUN_PASS in Cloudflare).';
 
 async function sign(env, until) {
@@ -182,7 +182,8 @@ async function sign(env, until) {
 
 async function mayRun(request, env) {
   const [, until, signature] = /(?:^|;\s*)run=(\d{1,15})\.([0-9a-f]{64})(?:;|$)/.exec(request.headers.get('Cookie') || '') || [];
-  return Number(until) > Date.now() && same(signature, await sign(env, until));
+  const left = Number(until) - Date.now();   // more than OPEN_FOR: from when it was longer (a minute's grace, clocks differ)
+  return left > 0 && left <= OPEN_FOR + 60000 && same(signature, await sign(env, until));
 }
 
 async function unlock(request, env, url) {
