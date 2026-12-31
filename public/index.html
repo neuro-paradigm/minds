@@ -122,7 +122,7 @@
   /* ---- live camera: read from across the room, so the words are big ---- */
   dialog.cam { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0c0f13; color: #fff; overflow: hidden; }
   dialog.cam[open] { display: grid; place-items: center; }
-  html:has(dialog.cam[open]) { overflow: hidden; }
+  html:has(dialog.cam[open]) { overflow: hidden; scrollbar-gutter: auto; }
   dialog.cam::backdrop { background: #0c0f13; }
   .cam .stage { position: relative; --ratio: 1.7778; aspect-ratio: 16 / 9; width: min(100vw, 100dvh * var(--ratio)); }
   .cam .stage > * { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -136,6 +136,15 @@
   .cam .rec { margin: 0 auto 0 0; font-size: 15px; line-height: 1.35; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px rgba(8, 11, 15, .9); }
   .cam .rec.on::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: #ff5a52; }
   .cam .keys .btn { flex: none; background: rgba(12, 15, 19, .72); color: #fff; border-color: rgba(255, 255, 255, .28); }
+  .cam .keys .btn.go { background: #fff; color: #0c0f13; border-color: #fff; padding: 13px 34px; font-size: 17px; }
+  .cam .keys .btn.go:disabled { opacity: .45; }
+  @media (max-width: 620px) {   /* the buttons go below the picture, so they never cover the feet */
+    dialog.cam[open] { place-items: start center; }
+    .cam .stage { width: min(100vw, (100dvh - 142px) * var(--ratio)); }
+    .cam .keys { flex-wrap: wrap; bottom: 22px; }
+    .cam .keys .btn.go { order: -1; flex: 1 0 100%; }
+    .cam .rec { flex: 1 1 0; min-width: 0; }
+  }
 
   /* ---- home: one row for autism, one for the others ---- */
   .home { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 20px; }
@@ -1325,36 +1334,30 @@
     };
   }
 
-  const LONGEST = 20;   // seconds of recording: time to walk to the camera, go back and come again
-  const WALK = 5, SHORTEST = 3;   // seconds of one walk: PACE reads 5; a shorter one is filled up with nothing
+  const LONGEST = 10, SHORTEST = 3;   // seconds of recording
+  const PART = 5;   // PACE reads 5 seconds at a time: a longer walk is scored in two parts, a shorter one is filled up with nothing
   const BODY = [0, 11, 12, 23, 24, 25, 26, 27, 28];   // nose, shoulders, hips, knees, ankles: all must be in the picture
   const wholeBody = p => !!p && BODY.every(i => p[i][3] > .5 && p[i][0] > 0 && p[i][0] < 1 && p[i][1] > 0 && p[i][1] < 1);
 
-  // Did the person walk to the camera? They get clearly bigger, or a little bigger while the feet lift in turn.
-  function walked(frames) {
-    const seen = frames.map(f => f.p); if (seen.length < 10) return false;
-    const tall = p => Math.max(.01, (p[27][1] + p[28][1]) / 2 - p[0][1]), lift = seen.map(p => (p[27][1] - p[28][1]) / tall(p)).sort((a, b) => a - b);
-    const size = part => part.map(tall).sort((a, b) => a - b)[part.length >> 1], n = Math.max(3, seen.length >> 3);
-    const grew = size(seen.slice(-n)) / size(seen.slice(0, n));
-    return grew > 1.25 || (grew > 1.1 && lift[Math.floor(lift.length * .95)] - lift[Math.floor(lift.length * .05)] > .04);
+  // Did the person walk, in any direction? The feet move against each other, or the body moves through the picture.
+  function walked(seen, [W, H]) {
+    const all = seen.filter(f => f.p).map(f => f.p); if (all.length < 10) return false;
+    const tall = p => Math.max(.01, (p[27][1] + p[28][1]) / 2 - p[0][1]) * H;
+    const sorted = of => all.map(of).sort((a, b) => a - b), range = of => { const v = sorted(of); return v[Math.floor(v.length * .95)] - v[Math.floor(v.length * .05)]; };
+    const size = sorted(tall)[all.length >> 1];
+    return range(p => (p[27][1] - p[28][1]) * H / tall(p)) > .04 || range(p => (p[27][0] - p[28][0]) * W / tall(p)) > .06
+      || range(tall) / size > .15 || range(p => (p[23][0] + p[24][0]) / 2 * W) / size > .3;
   }
 
-  // The parts of a recording in which the person walks towards the camera, each at most WALK seconds long.
-  // The model learned from such walks only, so going back, turning and standing are left out.
-  function findWalks(seen, [W, H]) {
-    const facing = p => (p[11][0] - p[12][0]) * W > .25 * ((p[23][1] + p[24][1]) - (p[11][1] + p[12][1])) / 2 * H;   // from the front, the left shoulder is on the right
-    const runs = [], walks = []; let run = null;
-    for (const f of seen) if (wholeBody(f.p) && facing(f.p)) { if (run && f.t - run[run.length - 1].t < 600) run.push(f); else runs.push(run = [f]); }
-    const long = r => (r[r.length - 1].t - r[0].t) / 1000;
-    for (const r of runs) {
-      const span = long(r); if (span < SHORTEST) continue;
-      const n = Math.max(1, Math.floor(span / WALK + .4));   // 8 s or more is read in several parts
-      for (let i = 0; i < n; i++) {
-        const from = r[0].t + (n > 1 ? i * (span - WALK) / (n - 1) * 1000 : 0), to = from + Math.min(span, WALK) * 1000;
-        if (walked(r.filter(f => f.t >= from && f.t <= to))) walks.push({ from, to });
-      }
-    }
-    return { walks, short: !runs.some(r => long(r) >= SHORTEST) };
+  // The walk in a recording, from the first to the last picture with the whole body: its parts, or why there is none.
+  function findWalk(seen, size) {
+    const whole = seen.filter(f => wholeBody(f.p)), from = whole.length && whole[0].t, to = whole.length && whole[whole.length - 1].t, span = (to - from) / 1000;
+    if (span < SHORTEST) return { why: 'That was too short. Try again.' };
+    const during = seen.filter(f => f.t >= from && f.t <= to);
+    if (whole.length < during.length / 2) return { why: 'Keep your whole body in the picture.' };
+    if (!walked(during, size)) return { why: 'No walking was seen. Try again.' };
+    const n = Math.max(1, Math.floor(span / PART + .4));
+    return { parts: Array.from({ length: n }, (_, i) => { const at = from + (n > 1 ? i * (span - PART) / (n - 1) * 1000 : 0); return { from: at, to: at + Math.min(span, PART) * 1000 }; }) };
   }
 
   // The keypoints on the picture, as they are recorded: one dot each, smaller on the face and hands.
@@ -1365,23 +1368,28 @@
     p.forEach(([x, y, , sure], i) => { if (sure > .5) { g.beginPath(); g.arc(x * W, y * H, i < 11 || (i > 16 && i < 23) ? r * .5 : r, 0, 7); g.stroke(); g.fill(); } });
   }
 
-  // Shows the camera, waits until the whole body is in the picture, counts down and keeps every picture.
+  // Shows the camera with the keypoints on it. Start keeps every picture until Stop, or for LONGEST seconds.
   // The dots on the screen follow as fast as the device can; the model gets all pictures, read in order afterwards.
-  // Gives the walks as a list of recordings, or null when the person closes it.
+  // Gives the walk as a list of recordings of at most PART seconds, or null when the person closes it.
   function recordWalk() {
     return new Promise((done, fail) => {
       const video = h('video', { playsinline: true, 'aria-hidden': 'true' }), canvas = h('canvas', { 'aria-hidden': 'true' }), g = canvas.getContext('2d');
       const say = h('p', { class: 'say' }, 'Starting the camera…'), more = h('p', { class: 'more' }), fill = h('i'), bar = h('div', { class: 'bar' }, fill), rec = h('p', { class: 'rec', 'aria-hidden': 'true' });
       const stage = h('div', { class: 'stage' }, video, canvas), flip = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => start(true) }, 'Switch camera');
-      const ready = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => { if (phase === 'walk') phase = 'over'; } }, 'Done');
-      const box = h('dialog', { class: 'cam', 'aria-label': 'Live camera' }, stage, h('div', { class: 'words', role: 'status' }, say, more), bar,
-        h('div', { class: 'keys' }, rec, flip, ready, h('button', { type: 'button', class: 'btn', onclick: () => box.close() }, 'Close')));
-      let stream = null, look = null, busy = false, open = true, out = null, wrong = null, phase = 'place', since = 0, lastWhole = 0, first = 0, seen = [], shots = [], lastTime = -1, counted = -1, missed = 0, cameras = 1, tip = '';
+      const go = h('button', { type: 'button', class: 'btn go', disabled: true, onclick: () => {
+        if (phase === 'ready') { phase = 'walk'; first = 0; seen = []; shots = []; tip = ''; } else if (phase === 'walk') phase = 'over';
+        buttons();
+      } }, 'Start');
+      const words = h('div', { class: 'words', role: 'status' }, say, more);
+      const box = h('dialog', { class: 'cam', 'aria-label': 'Live camera' }, stage, words, bar,
+        h('div', { class: 'keys' }, rec, go, flip, h('button', { type: 'button', class: 'btn', onclick: () => box.close() }, 'Close')));
+      let stream = null, look = null, busy = false, open = true, out = null, wrong = null, phase = 'ready', first = 0, seen = [], shots = [], lastTime = -1, counted = -1, missed = 0, cameras = 1, tip = '';
       video.muted = true;
-      const tell = (a, b = '') => { if (say.textContent !== a) say.textContent = a; if (more.textContent !== b) more.textContent = b; };
+      const tell = (a, b = '') => { words.hidden = !a && !b; if (say.textContent !== a) say.textContent = a; if (more.textContent !== b) more.textContent = b; };
       const stop = () => { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
       const end = (walk, error) => { out = walk; wrong = error; if (box.open) box.close(); };
-      const again = why => { phase = 'place'; since = lastWhole = 0; seen = []; shots = []; tip = why; fill.style.width = '0'; };
+      const buttons = () => { go.textContent = phase === 'ready' ? 'Start' : 'Stop'; go.disabled = !look || !stream || phase === 'over'; go.hidden = phase === 'read'; flip.hidden = cameras < 2 || phase !== 'ready'; };
+      const again = why => { phase = 'ready'; seen = []; shots = []; tip = why; fill.style.width = '0'; buttons(); go.focus(); };
 
       async function start(other) {
         try {
@@ -1413,15 +1421,14 @@
       const size = () => [canvas.width, canvas.height];
 
       async function read() {   // the recording is over: find the walks, then get the points of every picture in them
-        phase = 'read'; flip.hidden = ready.hidden = true; rec.classList.remove('on');
-        const { walks, short } = findWalks(seen, size());
-        if (!walks.length) return again(short ? 'That was too short. Start further away.' : 'No walking was seen. Walk towards the camera.');
-        const parts = walks.map(w => shots.filter(s => s.t >= w.from && s.t <= w.to)), rate = part => (part.length - 1) / (part[part.length - 1].t - part[0].t) * 1000;
+        phase = 'read'; buttons(); rec.classList.remove('on');
+        const { parts: found, why } = findWalk(seen, size());
+        if (why) return again(why);
+        const parts = found.map(w => shots.filter(s => s.t >= w.from && s.t <= w.to)), rate = part => (part.length - 1) / (part[part.length - 1].t - part[0].t) * 1000;
         if (parts.some(part => part.length < 2 || rate(part) < 12)) return end(null, new Error('The camera gave too few pictures a second. Try with more light, or upload a video.'));
-        stop(); video.hidden = true;
-        const none = Array.from({ length: 33 }, () => [0, 0, 0, 0]), spare = new OffscreenCanvas(...size()), sg = spare.getContext('2d'), all = parts.reduce((n, part) => n + part.length, 0), found = []; let n = 0;
-        for (const [k, part] of parts.entries()) {
-          tell(parts.length > 1 ? `Reading walk ${k + 1} of ${parts.length}…` : 'Reading the walk…');
+        stop(); video.hidden = true; tell('Reading the walk…');
+        const none = Array.from({ length: 33 }, () => [0, 0, 0, 0]), spare = new OffscreenCanvas(...size()), sg = spare.getContext('2d'), all = parts.reduce((n, part) => n + part.length, 0), walk = []; let n = 0;
+        for (const part of parts) {
           const keypoints = [], timestamps = [];
           for (const [i, s] of part.entries()) {
             fill.style.width = ++n / all * 100 + '%';
@@ -1432,22 +1439,16 @@
             g.drawImage(spare, 0, 0); if (p) drawPoints(g, p, ...size(), '#2f6bff');   // the recorded picture with its keypoints
             rec.textContent = `${seenPoints(p)} keypoints · picture ${n} of ${all}`;
           }
-          found.push({ keypoints, timestamps, meta: { fps_nominal: Math.round(rate(part) * 10) / 10, resolution: size(), source: 'camera' } });
+          walk.push({ keypoints, timestamps, meta: { fps_nominal: Math.round(rate(part) * 10) / 10, resolution: size(), source: 'camera' } });
         }
-        end(found);
+        end(walk);
       }
 
       function step(p, t) {   // what the tracker saw in the picture taken at t
-        const whole = wholeBody(p);
-        if (whole) lastWhole = t;
-        if (phase === 'place') {
-          if (!whole) since = 0; else since ||= t;
-          tell(tip || 'Step back until your whole body fits', p ? 'Head to feet, facing the camera.' : 'Nobody is in the picture yet.');
-          if (since && t - since > 1000) { phase = 'count'; since = t; tip = ''; }
-        } else if (phase === 'count' && t - lastWhole > 500) again('');
-        else if (phase === 'walk') { seen.push({ t, p }); if (t - lastWhole > 4000) phase = 'over'; }   // gone for good, not just turning around
+        if (phase === 'ready') tell(tip || 'Press Start', wholeBody(p) ? '' : 'Your whole body should be in the picture.');
+        else if (phase === 'walk') seen.push({ t, p });
         g.clearRect(0, 0, ...size());
-        if (p) drawPoints(g, p, ...size(), phase === 'place' && !since ? '#ffffff' : '#2f6bff');
+        if (p) drawPoints(g, p, ...size(), phase === 'ready' ? '#ffffff' : '#2f6bff');
         rec.classList.toggle('on', phase === 'walk');
         rec.textContent = phase === 'walk' ? `Recording ${seenPoints(p)} keypoints · ${shots.length} pictures` : p ? `${seenPoints(p)} of 33 keypoints seen` : '';
       }
@@ -1465,15 +1466,11 @@
           canvas.width = video.videoWidth; canvas.height = video.videoHeight;
           stage.style.aspectRatio = `${canvas.width} / ${canvas.height}`; stage.style.setProperty('--ratio', canvas.width / canvas.height);
         }
-        flip.hidden = cameras < 2 || phase === 'walk' || phase === 'over'; ready.hidden = phase !== 'walk';
+        buttons();
         if (!look) return tell('Loading the body tracker…', 'About 24 MB, only the first time.');
-        if (phase === 'count') {
-          const left = 3 - Math.floor((now - since) / 1000);
-          if (left > 0) tell(String(left), 'Get ready to walk towards the camera.'); else { phase = 'walk'; first = now; }
-        }
         if (phase === 'walk') {
-          const gone = (now - first) / 1000;
-          tell('Walk towards the camera', `Then go back and come again · ${Math.max(0, Math.ceil(LONGEST - gone))} s`); fill.style.width = Math.min(100, gone / LONGEST * 100) + '%';
+          first ||= now; const gone = (now - first) / 1000;
+          tell(''); fill.style.width = Math.min(100, gone / LONGEST * 100) + '%';
           if (gone >= LONGEST) phase = 'over'; else shots.push({ t: now, picture: keep() });
         }
         if (busy) return;
@@ -1491,7 +1488,7 @@
 
       box.addEventListener('close', () => { open = false; clearInterval(timer); stop(); shots = []; box.remove(); if (wrong) fail(wrong); else done(out); });
       document.body.append(box); box.showModal(); start();
-      loadTracker().then(l => { look = l; }, e => { console.error(e); if (open) end(null, new Error('The body tracker could not be loaded. Check the connection and try again.')); });
+      loadTracker().then(l => { look = l; if (open) { buttons(); go.focus(); } }, e => { console.error(e); if (open) end(null, new Error('The body tracker could not be loaded. Check the connection and try again.')); });
     });
   }
 
@@ -1569,7 +1566,7 @@
         for (const f of files) { const fd = new FormData(); fd.append('file', f, f.name); all.push(await api(id, endpoint(id, 'predict', '/api/v1/analyze'), { method: 'POST', body: fd, timeout: 600000 })); }
         if (all.length === 1) return all[0];
         const p = all.reduce((sum, r) => sum + num(r.prob_asd), 0) / all.length, thr = num(all[0].threshold);
-        return { prediction: p >= thr ? 'ASD' : 'TD', prob_asd: p, threshold: thr, warnings: [...new Set(all.flatMap(r => r.warnings || []))], walks: all };   // several walks of one person: their average
+        return { prediction: p >= thr ? 'ASD' : 'TD', prob_asd: p, threshold: thr, warnings: [...new Set(all.flatMap(r => r.warnings || []))], parts: all };   // one walk in several parts: their average
       }, renderPace);
     }
     const camBtn = h('button', { class: 'btn' }, 'Use the camera');
@@ -1578,13 +1575,13 @@
       if (!window.OffscreenCanvas || !window.createImageBitmap) { result.show(notice('idle', 'This browser is too old for the live camera. Upload a file instead.')); return; }
       if (!await result.may(camBtn)) return;
       try {
-        const walks = await recordWalk();
-        if (walks) await score(camBtn, ...walks.map((w, i) => new File([JSON.stringify(w)], `camera_walk_${i + 1}.json`, { type: 'application/json' })));
+        const walk = await recordWalk();
+        if (walk) await score(camBtn, ...walk.map((w, i) => new File([JSON.stringify(w)], `camera_walk_${i + 1}.json`, { type: 'application/json' })));
       } catch (e) { result.show(notice('crit', e.message)); }
     });
     const input = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Recording')),
       dz.el, meta, h('div', { class: 'actions' }, runBtn, camBtn, runStatus),
-      h('p', { class: 'hint' }, 'Live: walk towards the camera, go back and come again, for up to 20 seconds. The video stays on this device; only the keypoints are sent. The model learned from children, so it does not fit adults.'));
+      h('p', { class: 'hint' }, 'Live: press Start, walk for up to 10 seconds, press Stop. The video stays on this device; only the keypoints are sent. The model learned from children walking towards a camera, so it does not fit adults.'));
     return {
       el: shell(id, input, result.el),
       onInfo(info) {
@@ -1601,7 +1598,7 @@
   function renderPace(r) {
     const p = num(r.prob_asd), thr = num(r.threshold);
     const pos = String(r.prediction).toUpperCase() === 'ASD';
-    const sub = line([versus(p, thr), r.probability_sd != null && `±${pct(r.probability_sd)} across ${r.n_models} models`, r.walks && `average of ${r.walks.length} walks: ${r.walks.map(w => pct(w.prob_asd)).join(', ')}`]);
+    const sub = line([versus(p, thr), r.probability_sd != null && `±${pct(r.probability_sd)} across ${r.n_models} models`, r.parts && 'average of the whole walk']);
     const out = [hero(pos ? 'crit' : 'good', pos ? 'ASD-like gait pattern' : 'Typical gait pattern', { value: pct(p), what: 'probability of ASD', sub }), gauge(p, thr, 'Probability of ASD')];
     if (r.risk_level) out.push(meter('Consensus across folds', num(r.consensus_agreement) > 1 ? num(r.consensus_agreement) / 100 : r.consensus_agreement, { note: `risk level ${r.risk_level}` }));
 
