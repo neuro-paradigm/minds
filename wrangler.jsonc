@@ -10,6 +10,8 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   // At most ten password tries a minute from one address (worker.js, unlock).
   "ratelimits": [{ "name": "TRIES", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }],
+  // Speech to text for the interview questions and answers (worker.js, transcribe).
+  "ai": { "binding": "AI" },
   // The login of the models and the password for running them are not here: they are set in Cloudflare as
   // secrets (README.md).
   // keep_vars: a deploy must not delete values that were added in the Cloudflare dashboard.

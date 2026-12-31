@@ -224,6 +224,16 @@
 
   .qa { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; }
   .qa:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+  .qa .line { display: flex; align-items: center; gap: 16px; margin: 16px 0 6px; }
+  .qa .line:first-child { margin-top: 0; }
+  .qa .line .lbl { flex: 1; color: var(--ink-2); }
+  .qa .line .state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .qa .line .link { padding: 9px 0; margin: -9px 0; }   /* easier to hit with a thumb */
+  .qa .speak { display: inline-flex; align-items: center; gap: 5px; }
+  .qa .speak svg { width: 14px; height: 14px; }
+  .qa .link:disabled { opacity: .45; cursor: default; text-decoration: none; }
+  .qa textarea { field-sizing: content; max-height: 320px; }
+  .qa .note { margin-top: 10px; }
   .clips { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
   .clips li { display: flex; align-items: center; gap: 10px; font-size: 13px; flex-wrap: wrap; }
   .clips li > span:first-child { overflow-wrap: anywhere; min-width: 0; }
@@ -1995,26 +2005,46 @@
     const off = new OfflineAudioContext(1, len, rate);
     const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
     const pcm = (await off.startRendering()).getChannelData(0);
+    return { blob: wavOf(pcm), pcm, seconds: decoded.duration };
+  }
+  function wavOf(pcm, rate = 16000) {
     const v = new DataView(new ArrayBuffer(44 + pcm.length * 2));
     const w = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
     w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
     v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
     v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
     for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
-    return { blob: new Blob([v], { type: 'audio/wav' }), seconds: decoded.duration };
+    return new Blob([v], { type: 'audio/wav' });
   }
+  const loudness = (pcm, from, n) => { let s = 0; for (let i = from; i < from + n; i++) s += pcm[i] * pcm[i]; return Math.sqrt(s / n); };
+  function hasSound(pcm) {   // a tenth of a second above a whisper
+    for (let i = 0; i + 1600 <= pcm.length; i += 1600) if (loudness(pcm, i, 1600) > .004) return true;
+    return false;
+  }
+  function speechParts(pcm) {   // at most 30 s each, cut at the quietest moment of the last 10 s, so not inside a word
+    const parts = [], S = 16000, N = S / 5;
+    let from = 0;
+    while (pcm.length - from > 30 * S) {
+      let cut = 0, least = Infinity;
+      for (let i = from + 20 * S; i + N <= from + 30 * S; i += N / 4) { const l = loudness(pcm, i, N); if (l < least) { least = l; cut = i + N / 2; } }
+      parts.push(pcm.subarray(from, cut)); from = cut;
+    }
+    parts.push(pcm.subarray(from));
+    return parts;
+  }
+  const MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 
   function buildDepression(id) {
     const result = resultPane(id);
     const qaList = h('div', {});
     const addQa = (q = '', a = '') => {
+      const question = h('input', { type: 'text', class: 'q', value: q, placeholder: 'Question asked', 'aria-label': 'Interviewer' });
+      const answer = h('textarea', { class: 'a', placeholder: 'What the participant said', 'aria-label': 'Participant' }, a), note = h('div', { class: 'note' });
       const box = h('div', { class: 'qa' },
-        h('div', { class: 'row' }, h('label', { class: 'lbl grow', style: 'margin:0 0 6px' }, 'Interviewer'), h('button', { class: 'link small', onclick: () => box.remove() }, 'Remove')),
-        h('input', { type: 'text', class: 'q', value: q, placeholder: 'Question asked' }),
-        h('label', { class: 'lbl' }, 'Participant'), h('textarea', { class: 'a', placeholder: 'What the participant said' }, a));
+        h('div', { class: 'line' }, h('span', { class: 'lbl small' }, 'Interviewer'), speakBtn(question, note, 'the question'), h('button', { class: 'link small', onclick: () => { box.remove(); joinVoices(); } }, 'Remove')), question,
+        h('div', { class: 'line' }, h('span', { class: 'lbl small' }, 'Participant'), speakBtn(answer, note, 'the answer')), answer, note);
       qaList.append(box);
     };
-    addQa('How have you been feeling over the last two weeks?'); addQa('How have you been sleeping?');
 
     // Fill the boxes from a transcript file: {"turns": [{"speaker", "text"}, ...]} (see samples/depression/).
     const transcriptIn = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
@@ -2026,7 +2056,7 @@
         const data = JSON.parse(await f.text());
         const turns = Array.isArray(data) ? data : (data.turns || []);
         if (!turns.some(t => /^(participant|patient|user|p)$/i.test(String(t.speaker || '').trim()))) throw new Error('no participant turns');
-        qaList.replaceChildren();
+        qaList.replaceChildren(); joinVoices();
         let q = null;
         for (const t of turns) {
           const text = String(t.text || '');
@@ -2039,11 +2069,11 @@
     });
     const transcriptBtn = h('button', { class: 'link small', onclick: () => transcriptIn.click() }, 'Load transcript');
 
-    const clips = [];
+    const clips = [];   // { blob, name, url, seconds }, and spoken: true for the one made of the spoken answers
     const clipList = h('ul', { class: 'clips' });
     const audioErr = h('div', {});
     const renderClips = () => clipList.replaceChildren(...clips.map((c, i) => h('li', {}, h('span', {}, c.name), h('audio', { controls: true, src: c.url }),
-      h('span', { class: 'muted small' }, c.seconds.toFixed(1) + ' s'), h('button', { class: 'link small', onclick: () => { URL.revokeObjectURL(c.url); clips.splice(i, 1); renderClips(); } }, 'Remove'))));
+      h('span', { class: 'muted small' }, c.seconds.toFixed(1) + ' s'), h('button', { class: 'link small', onclick: () => { URL.revokeObjectURL(c.url); clips.splice(i, 1); if (c.spoken) for (const b of qaList.children) b.voices = []; renderClips(); } }, 'Remove'))));
     async function addClip(blob, name) {
       try { const { blob: wav, seconds } = await toWav16k(blob); clips.push({ blob: wav, name: name.replace(/\.[^.]+$/, '') + '.wav', url: URL.createObjectURL(wav), seconds }); renderClips(); audioErr.replaceChildren(); }
       catch (e) { audioErr.replaceChildren(notice('idle', `Could not decode ${name} in this browser. Try WAV or MP3.`)); }
@@ -2052,23 +2082,89 @@
     fileIn.addEventListener('change', async () => { for (const f of fileIn.files) await addClip(f, f.name); fileIn.value = ''; });
     const recState = h('span', { class: 'muted small', style: 'display:inline-flex;align-items:center;gap:6px' });
     const recBtn = h('button', { class: 'btn' }, 'Record');
-    let rec = null, chunks = [], t0 = 0, timer = null;
-    recBtn.addEventListener('click', async () => {
-      if (rec) { rec.stop(); return; }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { audioErr.replaceChildren(notice('idle', 'Recording needs https:// or localhost. Upload a file instead.')); return; }
+    recBtn.addEventListener('click', () => record(recBtn, recState, audioErr, 'Converting…', b => addClip(b, `recording-${clips.filter(c => !c.spoken).length + 1}`)));
+
+    // One recording at a time, for Record and for every Speak: the same button starts and stops it, the others wait.
+    let live = null;
+    async function record(btn, state, note, after, done) {
+      if (live) { if (live.btn === btn) live.stop(); return; }
+      note.replaceChildren();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { note.replaceChildren(notice('idle', 'Recording needs https:// or localhost.')); return; }
+      const face = [...btn.childNodes], label = btn.getAttribute('aria-label'), others = off => { for (const b of [recBtn, ...qaList.querySelectorAll('.speak')]) if (b !== btn) b.disabled = off; };
+      live = { btn, stop() {} };
+      let stream, timer, limit;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        rec = new MediaRecorder(stream); chunks = [];
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const rec = new MediaRecorder(stream), chunks = [], t0 = Date.now(), over = new Promise(ok => { rec.onstop = ok; });
         rec.ondataavailable = e => e.data.size && chunks.push(e.data);
-        rec.onstop = async () => {
-          stream.getTracks().forEach(t => t.stop()); clearInterval(timer); recBtn.textContent = 'Record'; recState.textContent = 'Converting…';
-          const b = new Blob(chunks, { type: rec.mimeType || 'audio/webm' }); rec = null;
-          await addClip(b, `recording-${clips.length + 1}`); recState.textContent = '';
-        };
-        rec.start(); t0 = Date.now(); recBtn.textContent = 'Stop';
-        timer = setInterval(() => recState.replaceChildren(h('span', { class: 'rec-dot' }), `${Math.round((Date.now() - t0) / 1000)} s`), 250);
-      } catch (e) { audioErr.replaceChildren(notice('idle', 'Microphone unavailable: ' + e.message)); }
-    });
+        live.stop = () => { if (rec.state !== 'inactive') rec.stop(); };
+        rec.start(); others(true); btn.replaceChildren('Stop'); btn.removeAttribute('aria-label');
+        const tick = () => { state.replaceChildren(h('span', { class: 'rec-dot' }), `${Math.round((Date.now() - t0) / 1000)} s`); if (!btn.isConnected) live.stop(); };   // gone from the screen: the microphone goes off
+        tick(); timer = setInterval(tick, 250); limit = setTimeout(live.stop, 5 * 60000);
+        await over;
+        clearInterval(timer); stream.getTracks().forEach(t => t.stop());
+        btn.disabled = true; state.replaceChildren(h('span', { class: 'spinner' }), after);
+        await done(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }));
+      } catch (e) {
+        note.replaceChildren(notice('idle', ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'SecurityError'].includes(e.name) ? 'Microphone unavailable: ' + e.message : e.message));
+      } finally {
+        clearInterval(timer); clearTimeout(limit); if (stream) stream.getTracks().forEach(t => t.stop());
+        const held = document.activeElement === document.body;
+        btn.replaceChildren(...face); if (label) btn.setAttribute('aria-label', label); btn.disabled = false; state.replaceChildren(); others(false); live = null;
+        if (held && btn.isConnected) btn.focus({ preventScroll: true });
+      }
+    }
+
+    // Speak: what is said is typed into the box. An answer is added to what is there, a question replaces it.
+    function speakBtn(field, note, what) {
+      const btn = h('button', { class: 'link small speak', 'aria-label': 'Speak ' + what }), state = h('span', { class: 'state' }), isAnswer = field.matches('.a');
+      btn.innerHTML = MIC; btn.append('Speak');   // static markup, no data
+      btn.addEventListener('click', async () => {
+        if (!live && !await result.may(btn)) return;
+        record(btn, state, note, 'Typing…', async blob => {
+          const box = field.closest('.qa'), pcm = await toWav16k(blob).then(w => w.pcm, () => null);   // null: an empty recording
+          if (!qaList.contains(box)) return;   // removed in the meantime
+          if (!pcm || !hasSound(pcm)) throw new Error('Nothing was heard. Try again a little closer to the microphone.');
+          const take = { pcm, typed: false };
+          if (isAnswer) { box.voices = [...(box.voices || []).filter(v => v.typed), take]; joinVoices(); }   // said again after a failure: the new one counts
+          await typeOut(take, speechParts(pcm), isAnswer ? field.value.trim() : '');
+        });
+      });
+      async function typeOut(take, parts, before) {
+        let said = '';
+        try {
+          while (parts.length) {
+            const { text } = await api(id, '/transcribe', { method: 'POST', body: wavOf(parts[0]), timeout: 60000 });
+            parts.shift(); said = [said, text].filter(Boolean).join(' ');
+            if (said) { take.words = true; field.value = [before, said].filter(Boolean).join(' '); }
+          }
+          take.typed = true;
+        } catch (e) {   // the recording is kept: nobody has to say it twice
+          const again = h('button', { class: 'link', onclick: async () => {
+            if (live || !await result.may(again)) return;
+            note.replaceChildren(); btn.disabled = true; state.replaceChildren(h('span', { class: 'spinner' }), 'Typing…');
+            await typeOut(take, parts, said || isAnswer ? field.value.trim() : '');
+            btn.disabled = false; state.replaceChildren();
+          } }, 'Try again');
+          note.replaceChildren(notice('idle', e.message + ' ', again)); return;
+        }
+        if (!take.words) note.replaceChildren(notice('idle', 'No words were recognised. Say it again, or type it.'));
+      }
+      return h('span', { class: 'row', style: 'gap:12px' }, state, btn);
+    }
+    function joined(list) {   // one after the other, with a short pause between them
+      const gap = 4800, out = new Float32Array(list.reduce((n, v) => n + v.length + gap, 0) - (list.length ? gap : 0));
+      let at = 0; for (const v of list) { out.set(v, at); at += v.length + gap; }
+      return out;
+    }
+    function joinVoices() {   // the model wants 30 s or more in one clip: all spoken answers together are one
+      const old = clips.findIndex(c => c.spoken), voices = [...qaList.children].flatMap(b => (b.voices || []).map(v => v.pcm));
+      if (old >= 0) URL.revokeObjectURL(clips.splice(old, 1)[0].url);
+      if (voices.length) { const pcm = joined(voices), blob = wavOf(pcm); clips.unshift({ blob, name: 'spoken-answers.wav', url: URL.createObjectURL(blob), seconds: pcm.length / 16000, spoken: true }); }
+      renderClips();
+    }
+
+    addQa('How have you been feeling over the last two weeks?'); addQa('How have you been sleeping?');
 
     const runBtn = h('button', { class: 'btn primary' }, 'Assess');
     const runStatus = h('span', { class: 'status-text' });
@@ -2088,9 +2184,9 @@
 
     const input = h('section', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Interview'), transcriptBtn, transcriptIn),
-      transcriptErr,
+      h('p', { class: 'hint', style: 'margin:0 0 18px' }, 'Type, or press Speak and it is typed for you. Cloudflare, which runs this page, does the typing and does not keep the recording.'), transcriptErr,
       qaList, h('div', { style: 'margin-top:10px' }, h('button', { class: 'link small', onclick: () => addQa() }, 'Add a question')),
-      h('div', { class: 'section' }, h('h3', {}, 'Speech audio'), h('p', { class: 'cap' }, 'Converted to 16 kHz mono WAV in the browser before upload.'),
+      h('div', { class: 'section' }, h('h3', {}, 'Speech audio'), h('p', { class: 'cap' }, 'The participant’s voice, best 30 seconds or more. Spoken answers are added by themselves.'),
         h('div', { class: 'row' }, recBtn, h('button', { class: 'btn', onclick: () => fileIn.click() }, 'Upload'), recState), fileIn, clipList, audioErr),
       h('div', { class: 'actions' }, runBtn, runStatus));
     return { el: shell(id, input, result.el) };

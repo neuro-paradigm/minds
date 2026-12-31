@@ -156,6 +156,25 @@ async function score(request, env, service) {
   return json(200, { seconds: Math.round((Date.now() - started) / 100) / 10, ...SERVICES[service].result(answer.output) });
 }
 
+// ---------------------------------------------------------------- speech to text
+// Whisper on Cloudflare itself, so the voice goes to no other company; Cloudflare says that it keeps no recordings.
+const MAX_SPEECH = 1100 * 1000;   // the page sends 30 s at a time at most: 960 KB as 16 kHz mono WAV
+
+async function transcribe(request, env) {
+  if (!env.AI) return json(503, { detail: 'Speech to text is not set up here. Type it instead.' });
+  const size = Number(request.headers.get('Content-Length'));
+  if (!size) return json(411, { detail: 'The recording has no length.' });
+  if (size > MAX_SPEECH) return json(413, { detail: 'The recording is too long for one part.' });
+  const audio = new Uint8Array(await request.arrayBuffer()).toBase64();
+  try {
+    const { text } = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio, language: 'en', vad_filter: true });
+    return json(200, { text: String(text || '').trim() });
+  } catch (e) {
+    console.error(`speech to text: ${e.message}`);
+    throw new LiveError(/allocation|neurons/i.test(e.message) ? 'Speech to text is used up for today. Type it instead.' : 'The speech could not be typed out.');
+  }
+}
+
 // ---------------------------------------------------------------- the page's side
 const json = (status, data) => Response.json(data, { status });
 const base64 = text => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -222,10 +241,11 @@ async function route(request, env, url) {
   }
   if (get && path === '/schizoeye/sample') return json(200, sample);
   if (get && path === '/schizoeye/features') return json(200, { features: Object.keys(sample.features) });
-  if (model && request.method === 'POST' && rest === model.post) {
+  const speech = path === '/depression-speech/transcribe';
+  if (model && request.method === 'POST' && (rest === model.post || speech)) {
     if (!env.RUN_PASS) return json(503, { detail: NO_PASSWORD });
     if (!await mayRun(request, env)) return json(401, { detail: 'Enter the password to run the models.', locked: true });
-    return score(request, env, service);
+    return speech ? transcribe(request, env) : score(request, env, service);
   }
   return json(404, { detail: `Nothing at ${path}.` });
 }
