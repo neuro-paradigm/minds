@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MINDS</title>
-<meta name="description" content="MINDS: Multimodal Inference for Neuro Disorder Screening. Research models that read gait, gaze, brain scans and speech.">
+<meta name="description" content="MINDS: Multimodal Inference for Neuro-developmental Disorder Screening. Research models that read gait, gaze, brain scans and speech.">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Cstyle%3E.i%7Bstroke:%23131a24%7D.f%7Bfill:%23131a24%7D@media(prefers-color-scheme:dark)%7B.i%7Bstroke:%23e9edf2%7D.f%7Bfill:%23e9edf2%7D%7D%3C/style%3E%3Cpath d=%22M30.500 44L28 36H14L5 29.500L3.500 18.500L11.500 7.500L24 4L36.500 7.500L44.500 18.500L43.300 25%22 fill=%22none%22 class=%22i%22 stroke-width=%224.6%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M15 26.500L18.200 15L24 23.500L29.800 15L33 26.500%22 fill=%22none%22 class=%22i%22 stroke-width=%224.4%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3Ccircle cx=%2239%22 cy=%2236.5%22 r=%225.8%22 fill=%22%234a7dea%22/%3E%3C/svg%3E">
 <script>
   // Apply the saved theme before first paint (no flash).
@@ -124,7 +124,7 @@
   .home-head { grid-column: 1 / -1; max-width: 640px; padding: 28px 0 4px; }
   .home-head h1 { font: 600 44px/1.1 var(--display); letter-spacing: -.03em; margin: 0 0 14px; text-wrap: balance; }
   .home-head p { margin: 0; color: var(--ink-2); font-size: 17px; text-wrap: pretty; }
-  .home-head .full { font-size: 15px; color: var(--ink-3); margin: 0 0 12px; }
+  .home-head .full { font-size: 15px; color: var(--ink-3); margin: 0 0 12px; text-wrap: balance; }
   .home-head .full b { font-weight: 600; color: var(--ink); }
   h1:focus { outline: none; }
   .group { grid-column: span min(3, var(--n)); min-width: 0; }
@@ -214,7 +214,7 @@
 
   /* ---- result ---- */
   .hero .say { display: flex; align-items: center; gap: 10px; font: 600 22px/1.25 var(--display); letter-spacing: -.015em; text-wrap: balance; }
-  .hero .whole { white-space: nowrap; }
+  .whole { white-space: nowrap; }
   .hero .say .icon { width: 22px; height: 22px; flex: none; }
   .hero .fig { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-top: 18px; }
   .hero .big { font: 300 68px/1 var(--display); letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
@@ -923,10 +923,11 @@
   // ======================================================================= home
   function buildHome() {
     let n = 0;
+    const capitals = text => text.split(/([A-Z])/).map((s, i) => i % 2 ? h('b', {}, s) : s);
     const card = ([id, m]) => h('a', { class: 'tile', href: address(id), style: `--i:${n++}` }, art(m.art),
       h('h3', {}, m.title, h('span', { class: 'tag', id: 'tag-' + id }, m.soon && 'Soon')), h('p', {}, m.brief));
     return h('section', { class: 'home' }, h('div', { class: 'home-head' },
-      h('p', { class: 'full' }, 'Multimodal Inference for Neuro Disorder Screening'.split(/([A-Z])/).map((s, i) => i % 2 ? h('b', {}, s) : s)),   // the five capitals spell MINDS
+      h('p', { class: 'full' }, capitals('Multimodal Inference for '), h('span', { class: 'whole' }, capitals('Neuro-developmental')), capitals(' Disorder Screening')),   // the five capitals spell MINDS
       h('h1', {}, 'Patterns in how we move, look and speak'),
       h('p', {}, 'MINDS is a set of research models that read signals linked to autism, schizophrenia and depression. Choose one to try it.')),
     ...CONDITIONS.map(c => { const list = Object.entries(MODELS).filter(([, m]) => m.cond === c.id); return h('section', { class: 'group', style: `--n:${list.length}` }, h('h2', {}, c.name), h('div', { class: 'tiles' }, list.map(card))); }));
