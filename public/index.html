@@ -198,6 +198,7 @@
   .btn:disabled { opacity: .45; cursor: not-allowed; }
   .link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: none; }
   .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .watch { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 0; font-weight: 500; }
   .actions { display: grid; gap: 10px; padding-top: 28px; }
   .actions .btn.primary { padding: 12px 20px; border-radius: 12px; }
   .actions .status-text { font-size: 13px; color: var(--ink-2); justify-content: center; }
@@ -490,14 +491,14 @@
 
   // ======================================================================= registry
   const MODELS = {
-    gait_pace: { cond: 'asd', slug: 'gait-pace', brief: 'How a person walks', tab: 'PACE ASD', title: 'PACE ASD', art: 'pace', about: 'Looks for ASD-like patterns in how a person walks, from a video or a pose recording.', prefix: '/gait-pace', port: 8003,
+    gait_pace: { cond: 'asd', slug: 'gait-pace', brief: 'How a person walks', tab: 'PACE ASD', title: 'PACE ASD', art: 'pace', about: 'Looks for ASD-like patterns in how a person walks, from a video or a pose recording.', video: '1BEYtMUJieJ7n-Y3bVJgpQvtq3TNbL-ec', prefix: '/gait-pace', port: 8003,
       build: buildGaitPace },
-    gait_skeletal: { cond: 'asd', slug: 'gait-skeletal', brief: 'How the joints move together', tab: 'Gait skeletal', title: 'Gait skeletal', art: 'walker', about: 'Looks for ASD-like patterns in how the joints move together, from a 3D skeleton recording or a video.', prefix: '/gait-skeletal', port: 8004, build: buildGaitSkeletal },
-    asd_eye: { cond: 'asd', slug: 'eye-tracking', brief: 'Where a person looks, and for how long', tab: 'Eye tracking', title: 'Eye tracking', art: 'gaze', about: 'Screens for autism from where a person looks, and for how long.', prefix: '/asd-eye', port: 8005, build: buildEye },
+    gait_skeletal: { cond: 'asd', slug: 'gait-skeletal', brief: 'How the joints move together', tab: 'Gait skeletal', title: 'Gait skeletal', art: 'walker', about: 'Looks for ASD-like patterns in how the joints move together, from a 3D skeleton recording or a video.', video: '17ZBZxhoFXgUwNZdTjoiuTct4Um5Wbh0A', prefix: '/gait-skeletal', port: 8004, build: buildGaitSkeletal },
+    asd_eye: { cond: 'asd', slug: 'eye-tracking', brief: 'Where a person looks, and for how long', tab: 'Eye tracking', title: 'Eye tracking', art: 'gaze', about: 'Screens for autism from where a person looks, and for how long.', video: '1c5JGvCGFKz1_wGb7uO1dRWpAB0_goCbh', prefix: '/asd-eye', port: 8005, build: buildEye },
     asd_mri: { cond: 'asd', slug: 'mri', brief: 'Activity and structure of the brain', tab: 'MRI', title: 'MRI', art: 'brain', about: 'Looks for ASD-like patterns in a brain scan, combining activity at rest with structure.', prefix: '/asd-mri', port: 8006, build: buildMri },
-    schizoeye: { cond: 'schizophrenia', slug: 'eye-tracking', brief: 'How the eyes move', tab: 'Eye tracking', title: 'SchizoEye', art: 'pursuit', about: 'Tells schizophrenia-like eye movements from typical ones, using 59 measurements.', prefix: '/schizoeye', port: 8002, build: buildSchizo },
+    schizoeye: { cond: 'schizophrenia', slug: 'eye-tracking', brief: 'How the eyes move', tab: 'Eye tracking', title: 'SchizoEye', art: 'pursuit', about: 'Tells schizophrenia-like eye movements from typical ones, using 59 measurements.', video: '1aNncuaWRHY9oD9kFYzKGxM7gofbFW1tq', prefix: '/schizoeye', port: 8002, build: buildSchizo },
     schizo_eeg: { cond: 'schizophrenia', slug: 'eeg', brief: 'Brain waves, recorded at the scalp', tab: 'EEG', title: 'EEG', art: 'eeg', about: 'Brain waves, recorded at the scalp.', soon: true, folder: 'schizophrenia/eeg' },
-    depression_speech: { cond: 'depression', slug: 'speech', brief: 'What a person says, and how it sounds', tab: 'Speech', title: 'Speech', art: 'voice', about: 'Estimates depression from what a person says and how they sound.', prefix: '/depression-speech', port: 8001, build: buildDepression },
+    depression_speech: { cond: 'depression', slug: 'speech', brief: 'What a person says, and how it sounds', tab: 'Speech', title: 'Speech', art: 'voice', about: 'Estimates depression from what a person says and how they sound.', video: '1-9-zqc6oe3xMPZLJfYjeRsJ5Jw4M1mZz', prefix: '/depression-speech', port: 8001, build: buildDepression },
   };
   const CONDITIONS = [{ id: 'asd', label: 'ASD', name: 'Autism (ASD)' }, { id: 'schizophrenia', label: 'Schizophrenia', name: 'Schizophrenia' }, { id: 'depression', label: 'Depression', name: 'Depression' }];
   const LIVE = Object.keys(MODELS).filter(id => !MODELS[id].soon);
@@ -973,8 +974,11 @@
   // ======================================================================= shared view pieces
   function shell(id, inputCard, resultCard) {
     const m = MODELS[id];
+    // m.video: the id of this model's screen recording in the Google Drive folder "MINDS videos".
+    const watch = m.video && h('a', { class: 'link watch', href: `https://drive.google.com/file/d/${m.video}/view`, target: '_blank', rel: 'noopener' });
+    if (watch) { watch.innerHTML = '<svg viewBox="4 2 9 12" width="9" height="12" aria-hidden="true"><path d="M4 2.6v10.8L13 8z" fill="currentColor"/></svg>'; watch.append('Watch how it works'); }   // static markup, no data
     return h('section', {},
-      h('div', { class: 'view-head' }, h('div', {}, h('h1', {}, m.title), h('p', {}, m.about)), h('div', { class: 'svc', id: 'svc-' + id })),
+      h('div', { class: 'view-head' }, h('div', {}, h('h1', {}, m.title), h('p', {}, m.about), watch), h('div', { class: 'svc', id: 'svc-' + id })),
       h('div', { class: 'grid' }, inputCard, resultCard));
   }
 
