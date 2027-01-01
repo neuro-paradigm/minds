@@ -1698,7 +1698,7 @@
         if (all.length === 1) return all[0];
         const p = all.reduce((sum, r) => sum + num(r.prob_asd), 0) / all.length, thr = num(all[0].threshold);
         return { prediction: p >= thr ? 'ASD' : 'TD', prob_asd: p, threshold: thr, warnings: [...new Set(all.flatMap(r => r.warnings || []))], parts: all };   // one walk in several parts: their average
-      }, r => { if (own && own.unfit || unsure(r)) r.page_verdict = 'unclear'; return renderPace(r, own, note); });   // kept in the copied and downloaded result too
+      }, r => renderPace(r, own, note));
     }
     const camBtn = h('button', { class: 'btn' }, 'Use the camera');
     camBtn.addEventListener('click', async () => {
@@ -1726,18 +1726,12 @@
     };
   }
 
-  // The 15 networks are far apart, or on both sides of the threshold, or two parts of one walk differ: no verdict.
-  function unsure(r) {
-    const all = (r.parts || [r]).map(q => ({ p: num(q.prob_asd), thr: num(q.threshold), sd: num(q.probability_sd) }));
-    return all.some(q => q.sd >= .2 || Math.abs(q.p - q.thr) < q.sd) || new Set(all.map(q => q.p >= q.thr)).size > 1;
-  }
   function renderPace(r, own, note) {
     const p = num(r.prob_asd), thr = num(r.threshold);
     const pos = String(r.prediction).toUpperCase() === 'ASD';
     const sub = line([versus(p, thr), r.probability_sd != null && `±${pct(r.probability_sd)} across ${r.n_models} models`, r.parts && 'average of the whole walk']);
-    const open = r.page_verdict === 'unclear';
-    const head = hero(open ? 'warn' : pos ? 'crit' : 'good', open ? 'Unclear' : pos ? 'ASD-like gait pattern' : 'Typical gait pattern', { value: pct(p), what: 'probability of ASD', sub });
-    const out = [own ? h('div', { class: 'beside' }, head, art('pace', false, own, true)) : head, gauge(p, thr, 'Probability of ASD'), ...[open && (own && own.unfit || 'The networks in the model do not agree on this walk, so this is neither an ASD nor a typical result.'), note].filter(Boolean).map(say => h('p', { class: 'hint' }, say))];
+    const head = hero(pos ? 'crit' : 'good', pos ? 'ASD-like gait pattern' : 'Typical gait pattern', { value: pct(p), what: 'probability of ASD', sub });
+    const out = [own ? h('div', { class: 'beside' }, head, art('pace', false, own, true)) : head, gauge(p, thr, 'Probability of ASD'), ...[own && own.unfit, note].filter(Boolean).map(say => h('p', { class: 'hint' }, say))];
     if (r.risk_level) out.push(meter('Consensus across folds', num(r.consensus_agreement) > 1 ? num(r.consensus_agreement) / 100 : r.consensus_agreement, { note: `risk level ${r.risk_level}` }));
 
     if (Array.isArray(r.member_probabilities) && r.member_probabilities.length > 1)
