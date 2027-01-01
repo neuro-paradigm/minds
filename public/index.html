@@ -247,6 +247,9 @@
   .empty { margin: auto; padding: 24px 0 40px; text-align: center; color: var(--ink-3); font-size: 14px; width: 100%; }
   canvas.art { display: block; width: min(100%, 360px); aspect-ratio: 2; margin: 0 auto 20px; animation: fade .8s ease backwards; }
   .empty.live { color: var(--ink-2); }
+  canvas.art.solo { width: 96px; aspect-ratio: 11 / 16; margin: -6px 0; flex: none; }
+  .beside { display: flex; align-items: center; gap: 16px; }
+  .beside .hero { flex: 1; min-width: 0; }
   .spinner { width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
   .stale { opacity: .4; pointer-events: none; transition: opacity .15s; }
 
@@ -574,14 +577,16 @@
     };
   })();
 
+  const drawLimb = (g, pts, r) => pts.slice(1).forEach((b, i) => {   // a rounded limb that gets thinner
+    const a = pts[i], q = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2, c = Math.cos(q), s = Math.sin(q), u = r[i], v = r[i + 1];
+    g.beginPath(); g.moveTo(a[0] + c * u, a[1] + s * u); g.lineTo(b[0] + c * v, b[1] + s * v); g.arc(b[0], b[1], v, q, q - Math.PI, true); g.lineTo(a[0] - c * u, a[1] - s * u); g.arc(a[0], a[1], u, q - Math.PI, q - TAU, true); g.fill();
+  });
+
   // Each scene paints moment t (seconds) on a 400 x 200 sheet, in two colours: ink (the accent) and rest (grey).
   const SCENES = {
     pace(g, t, { ink, rest, paper }) {   // a person walks on; the moments just passed stay behind, and the telling ones light up
       const STRIDE = 1.35, LONG = 104, every = .625, f = t / STRIDE, n = Math.floor(f / every), now = 318;
-      const limb = (pts, r) => pts.slice(1).forEach((b, i) => {   // a rounded limb that gets thinner
-        const a = pts[i], q = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2, c = Math.cos(q), s = Math.sin(q), u = r[i], v = r[i + 1];
-        g.beginPath(); g.moveTo(a[0] + c * u, a[1] + s * u); g.lineTo(b[0] + c * v, b[1] + s * v); g.arc(b[0], b[1], v, q, q - Math.PI, true); g.lineTo(a[0] - c * u, a[1] - s * u); g.arc(a[0], a[1], u, q - Math.PI, q - TAU, true); g.fill();
-      });
+      const limb = (pts, r) => drawLimb(g, pts, r);
       const person = (x, f, near, far) => {
         const hip = [x, 108 + 1.7 * Math.cos(2 * TAU * f + .5)], neck = [x + 5, hip[1] - 45], top = [neck[0] - 1, neck[1] + 6];
         g.fillStyle = far; limb(GAIT.arm(f, top, 23, 21), [3.6, 3, 2.3]); limb(GAIT.leg(f + .5, hip, 37, 35, 11), [6.6, 4.6, 3.1, 2.4]);
@@ -593,6 +598,31 @@
         if (seen > 0) person(x, k * every, blend(paper, blend(rest, ink, lit * .75), seen), blend(paper, blend(rest, ink, lit * .75), seen * .5));
       }
       person(now, f, ink, blend(paper, ink, .45));
+    },
+    mine(g, t, { ink, rest, paper }, walk, solo) {   // the same picture, but every pose comes from the recording that was added
+      const fit = Math.min(1, (solo ? 51 : 78) / walk.wide);   // arms stretched out: smaller, so that nothing is cut off
+      const person = (x, time, near, far) => {
+        const { p, front, right } = walk.at(time), P = i => [x + p[i][0] * fit, 180 + (p[i][1] - 180) * fit], half = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const arm = s => [P(11 + s), P(13 + s), P(15 + s)], leg = s => [P(23 + s), P(25 + s), P(27 + s), P(31 + s)], a = right ? 1 : 0, b = 1 - a;   // even numbers are the right side of the body
+        const ears = half(P(7), P(8)), head = [mix(ears[0], P(0)[0], .35), mix(ears[1], P(0)[1], .35) - 1], top = half(P(11), P(12));
+        g.fillStyle = g.strokeStyle = blend(far, near, front); drawLimb(g, arm(b), [3.6, 3, 2.3]); drawLimb(g, leg(b), [6.6, 4.6, 3.1, 2.4]);
+        g.fillStyle = g.strokeStyle = near; drawLimb(g, leg(a), [6.8, 4.8, 3.2, 2.5]);
+        const seat = half(P(23), P(24)), in_ = (q, c, k) => [mix(c[0], q[0], k), mix(c[1], q[1], k)], waist = half(top, seat), side = s => { const q = half(P(11 + s), P(23 + s)); return in_([q[0], mix(q[1], P(23 + s)[1], .25)], waist, mix(1, .74, front)); };
+        const edge = [in_(P(11), top, mix(1, .8, front)), [top[0], top[1] - 2.5 * front], in_(P(12), top, mix(1, .8, front)), side(1), in_(P(24), seat, mix(1, .8, front)), in_(P(23), seat, mix(1, .8, front)), side(0)].map(([a, b], n) => [a, b - (n === 4 || n === 5 ? 2 * front : 0)]);
+        g.lineJoin = 'round'; g.lineWidth = 2 * mix(6.6, 4.5, front); g.beginPath(); edge.forEach((q, n) => g[n ? 'lineTo' : 'moveTo'](...q)); g.closePath(); g.fill(); g.stroke();   // shoulders, waist and hips
+        drawLimb(g, [top, head], [3.6, 3]); g.beginPath(); g.ellipse(...head, 7.6, 9, 0, 0, TAU); g.fill();
+        for (const s of front > .5 ? [b, a] : [a]) {   // from the front a fine gap below the armpit keeps the arms apart from the body
+          const [sh, el, wr] = arm(s), pit = in_(el, sh, .5); if (front > 0) { g.fillStyle = paper; drawLimb(g, [pit, el, wr], [3.4, 3.1, 2.4].map(v => v + 1.4 * front)); }
+          g.fillStyle = near; drawLimb(g, [in_(sh, top, mix(1, .94, front)), el, wr], [mix(3.8, 4.4, front), 3.1, 2.4]);
+        }
+      };
+      if (solo) return person(55, t, ink, blend(paper, ink, .45));
+      const every = .625 * walk.stride, n = Math.floor(t / every);
+      for (let k = n - 5; k <= n; k++) {
+        const age = t / every - k, x = 318 - age * 65, seen = ramp(38, 130, x) * ramp(.45, 1, age), color = blend(paper, blend(rest, ink, .5 * (1 - ramp(.7, 3, age))), seen);
+        if (seen > 0) person(x, k * every, color, blend(paper, color, .5));
+      }
+      person(318, t, ink, blend(paper, ink, .45));
     },
     walker(g, t, { ink, rest, paper }) {   // a walking figure with its joints
       const f = t / 1.5, hip = [196, 103 + 1.6 * Math.cos(2 * TAU * f + .5)], neck = [hip[0] + 4, hip[1] - 50], leg = f => GAIT.leg(f, hip, 41, 38, 13), arm = f => GAIT.arm(f, [neck[0], neck[1] + 5], 26, 25);
@@ -652,15 +682,78 @@
   };
   const BRAIN = ['M42 28L43.500 18.500L36 8.500L24 5L12 8.500L4.500 18.500L6 28.800L14.500 35H27L42 28L40.500 36L33 39.500L27 35L29.500 44', 'M12 8.500L15 16L10.500 22.500', 'M24 5L22 12.500L27 18.500L22.500 25.500L25 29.500', 'M36 8.500L33.500 15.500L37.500 21.500L34 27.500', 'M6 28.800L13 28L17.500 23'].map(d => new Path2D(d));
 
-  function art(kind, busy) {
-    const W = 400, H = 200, el = h('canvas', { class: 'art', 'aria-hidden': 'true' }), g = el.getContext('2d');
+  // A recording of 33 body points per picture, made ready for drawing: { keypoints, timestamps, meta } -> { at(seconds), stride, wide }.
+  // null when the points do not form an upright body seen from the front, so that nothing odd is drawn.
+  function ownWalk({ keypoints, timestamps, meta } = {}) {
+    const USED = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32], n = keypoints ? Math.min(keypoints.length, 1800) : 0; if (n < 20) return null;
+    const median = f => { const v = Array.from({ length: n }, (_, i) => f(i)).sort((a, b) => a - b); return v[n >> 1]; };
+    const there = []; for (let i = 0; i < n; i++) { const k = keypoints[i]; if (k && USED.every(j => k[j] && Number.isFinite(k[j][0]) && Number.isFinite(k[j][1])) && (k[0][0] !== k[24][0] || k[0][1] !== k[24][1])) there.push(i); }
+    if (there.length < 20 || there.length < n / 2) return null;
+    let X = {}, Y = {}; for (const j of USED) { X[j] = new Float64Array(n); Y[j] = new Float64Array(n); }
+    for (let i = 0, s = 0; i < n; i++) {   // pictures without a person: between their neighbours
+      while (s < there.length - 1 && there[s + 1] <= i) s++;
+      const a = there[s], b = there[Math.min(s + 1, there.length - 1)], u = b > a ? Math.max(0, Math.min(1, (i - a) / (b - a))) : 0;
+      for (const j of USED) { X[j][i] = mix(keypoints[a][j][0], keypoints[b][j][0], u); Y[j][i] = mix(keypoints[a][j][1], keypoints[b][j][1], u); }
+    }
+    const mid = (A, a, b) => i => (A[a][i] + A[b][i]) / 2;
+    if (median(i => mid(Y, 23, 24)(i) - mid(Y, 11, 12)(i)) < 0) for (const j of USED) Y[j] = Y[j].map(v => -v);   // some tools count upwards
+    const shoulder = mid(Y, 11, 12), hip = mid(Y, 23, 24), knee = mid(Y, 25, 26), ankle = mid(Y, 27, 28), trunk = median(i => hip(i) - shoulder(i)), legs = median(i => ankle(i) - hip(i)), thigh = median(i => knee(i) - hip(i));
+    let upright = 0; for (let i = 0; i < n; i++) if (Y[0][i] < shoulder(i) && shoulder(i) < hip(i) && hip(i) < knee(i) && knee(i) < ankle(i)) upright++;
+    if (!(trunk > 0) || upright < .8 * n || trunk / legs < .3 || trunk / legs > 1.5 || thigh / legs < .25 || thigh / legs > .75) return null;
+
+    // Width against height. Without the picture's size it follows from the body: shoulders are wide from the front, feet are long from the side.
+    const wide = median(i => Math.abs(X[11][i] - X[12][i])) / trunk, foot = median(i => (Math.abs(X[31][i] - X[29][i]) + Math.abs(X[32][i] - X[30][i])) / 2) / trunk, size = meta && Array.isArray(meta.resolution) && meta.resolution.map(Number);
+    let ratio = size && size[0] > 0 && size[1] > 0 && trunk < 2 ? size[0] / size[1] : 0;
+    if (!ratio) {
+      ratio = 1 / Math.hypot(wide / .74, foot / .48); const off = r => Math.abs(Math.log(ratio / r)) - (r > 1.5 || r < .6 ? .05 : 0), usual = [16 / 9, 4 / 3, 1, 3 / 4, 9 / 16].sort((a, b) => off(a) - off(b))[0];
+      if (off(usual) < .15) ratio = usual;   // the shape of nearly every video, 16:9 first
+    }
+    if (!(ratio > .2 && ratio < 5)) return null;
+
+    // Pictures a second: from the time stamps, or else the usual rate that makes a stride last about 1.1 s.
+    const span = Array.isArray(timestamps) && timestamps.length >= n ? (timestamps[n - 1] - timestamps[0]) / 1000 : 0; let fps = span > 0 ? (n - 1) / span : meta && Number(meta.fps_nominal) || 0;
+    const d = Array.from({ length: n }, (_, i) => (X[27][i] - X[28][i]) * ratio + Y[27][i] - Y[28][i]), m = median(i => d[i]), big = Math.max(...d.map(v => Math.abs(v - m))) * .3; const turns = []; let now = 0;   // how often the feet pass each other
+    d.forEach((v, i) => { const s = v - m > big ? 1 : v - m < -big ? -1 : 0; if (s && s !== now) { if (now) turns.push(i); now = s; } });
+    const frames = turns.length > 2 ? 2 * (turns[turns.length - 1] - turns[0]) / (turns.length - 1) : 0;   // of one stride
+    if (!(fps >= 5 && fps <= 240)) fps = frames && Math.abs(Math.log(frames / 60 / 1.1)) < Math.abs(Math.log(frames / 30 / 1.1)) ? 60 : 30;
+    const smooth = (A, secs) => { const sum = new Float64Array(n + 1); for (let i = 0; i < n; i++) sum[i + 1] = sum[i] + A(i); return Float64Array.from({ length: n }, (_, i) => { const w = Math.min(i, n - 1 - i, Math.round(secs * fps)); return (sum[i + w + 1] - sum[i - w]) / (2 * w + 1); }); };
+    for (const A of [X, Y]) for (const j of USED) for (let k = Math.max(1, Math.round(fps / 15)); k > 0; k--) { const a = A[j]; A[j] = a.map((v, i) => i && i < n - 1 ? (a[i - 1] + 2 * v + a[i + 1]) / 4 : v); }   // takes out the tracker's jitter, keeps the swing
+
+    // The body stays in place and the same size, however far away it is; its sway and bounce stay.
+    const cx = smooth(mid(X, 23, 24), .5), cy = smooth(mid(Y, 23, 24), .5), low = smooth(i => Math.max(Y[27][i], Y[28][i]), .5), tall = smooth(i => Math.max(Y[27][i], Y[28][i]) - Y[0][i], .5);
+    const front = smooth(i => Math.min(1, Math.abs(X[11][i] - X[12][i]) * ratio / (.6 * trunk * tall[i] / tall[n >> 1])), .4), look = smooth(i => X[0][i] - (X[7][i] + X[8][i]) / 2, .4);
+    if (!tall.every(v => v > 0)) return null;
+    let lo = 0, hi = -1; for (let i = 0, s = 0; i < n; i++) { if (front[i] < .75) s = i + 1; else if (i - s > hi - lo) { lo = s; hi = i; } }   // the longest part seen from the front: only that is drawn
+    const shown = hi - lo + 1; if (shown < Math.max(16, fps)) return null;
+    const pose = i => { const k = 128 / tall[i], p = {}; for (const j of USED) p[j] = [(X[j][i] - cx[i]) * ratio * k, 180 + (Y[j][i] - low[i]) * k]; return p; };
+    const poses = Array.from({ length: n }, (_, i) => pose(i)), far = (i, j) => [25, 26, 27, 28, 15, 16].reduce((s, q) => s + Math.hypot(poses[i][q][0] - poses[j][q][0], poses[i][q][1] - poses[j][q][1]), 0);
+
+    // It repeats from the two moments that look most alike, and slides over from one to the other.
+    const over = Math.max(2, Math.round(.2 * fps)), step = Math.max(1, Math.round(fps / 30)), least = Math.min(Math.round(1.6 * fps), shown >> 1); let from = lo + over, to = hi - step, best = Infinity;
+    for (let i = lo + over; i < lo + Math.max(over + 1, shown * .3) && i < lo + over + 2 * fps; i += step) for (let j = Math.max(i + least, lo + (shown >> 1)); j <= hi - step; j += step) { const c = far(i, j) + far(i + step, j + step) - 12 * (j - i) / shown; if (c < best) { best = c; from = i; to = j; } }
+    const long = to - from, between = f => { const a = Math.max(0, Math.min(n - 1, Math.floor(f))), b = Math.min(n - 1, a + 1), u = f - a; return [poses[a], poses[b], u, mix(front[a], front[b], u), look[a]]; };
+    const join = (a, b, u) => { const p = {}; for (const j of USED) p[j] = [mix(a[j][0], b[j][0], u), mix(a[j][1], b[j][1], u)]; return p; };
+    return {
+      stride: frames ? Math.max(.7, Math.min(2, frames / fps)) : 1.35,
+      wide: 4 + Math.max(...poses.map(p => Math.max(...USED.map(j => Math.abs(p[j][0]))))),
+      at(seconds) {
+        const f = from + ((seconds * fps % long) + long) % long, [a, b, u, face, dir] = between(f), end = f - (to - over); let p = join(a, b, u);
+        if (end > 0) { const [c, d, w] = between(f - long); p = join(p, join(c, d, w), end / over); }
+        return { p, front: ramp(.35, .8, face), right: dir >= 0 };   // who walks to the right shows the right side
+      },
+    };
+  }
+
+  function art(kind, busy, walk, solo) {   // walk: from ownWalk, drawn instead of the usual figure; solo: only the person
+    const [W, H] = solo ? [110, 160] : [400, 200], el = h('canvas', { class: solo ? 'art solo' : 'art', 'aria-hidden': 'true' }), g = el.getContext('2d');
     let t = 3, last = 0, next = 0;
     const paint = () => {
       const px = Math.round(el.clientWidth * Math.min(2, devicePixelRatio || 1)); if (!px) return;
       if (el.width !== px) { el.width = px; el.height = Math.round(px * H / W); }
       const css = getComputedStyle(el), v = name => css.getPropertyValue(name).trim();
       g.setTransform(px / W, 0, 0, px / W, 0, 0); g.clearRect(0, 0, W, H); g.globalAlpha = 1;
-      SCENES[kind](g, t, { ink: v('--accent'), rest: v('--art'), paper: v('--surface') });
+      if (solo) g.translate(0, -35);
+      SCENES[walk ? 'mine' : kind](g, t, { ink: v('--accent'), rest: v('--art'), paper: v('--surface') }, walk, solo);
     };
     const tick = now => {
       next = requestAnimationFrame(tick); if (now - last < 14) return;   // 60 pictures a second are enough
@@ -990,7 +1083,9 @@
   }
 
   function resultPane(id) {
-    const body = h('div', { class: 'result-body' }, h('div', { class: 'empty' }, art(MODELS[id].art), 'The result will appear here.'));
+    let mine = null;   // the walk that was added, drawn in place of the usual figure
+    const empty = () => h('div', { class: 'empty' }, art(MODELS[id].art, false, mine), mine ? 'This is the walk you added. The result will appear here.' : 'The result will appear here.');
+    const body = h('div', { class: 'result-body' }, empty());
     const when = h('span', { class: 'small muted' });
     const tools = h('div', { class: 'row' });
     const el = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Result'), when, h('span', { class: 'grow' }), tools), body);
@@ -1001,6 +1096,10 @@
     };
     return {
       el,
+      own(walk) {
+        if (walk === mine) return; mine = walk;
+        if (!has && !el.classList.contains('busy') && (walk || body.querySelector(':scope > .empty'))) body.replaceChildren(empty());
+      },
       async may(btn) {   // is the model there, and was the password given? If not, this says so
         if (status[id].state !== 'ready') await check(id);
         const st = status[id];
@@ -1025,7 +1124,7 @@
         const tick = () => statusEl.replaceChildren(h('span', { class: 'spinner' }), ` Running… ${Math.round((Date.now() - t0) / 1000)} s`);
         tick(); const timer = setInterval(tick, 500);
         statusEl.style.display = 'inline-flex'; statusEl.style.alignItems = 'center'; statusEl.style.gap = '8px';
-        if (has) body.classList.add('stale'); else body.replaceChildren(h('div', { class: 'empty live' }, art(MODELS[id].art, true), 'Reading the signal…'));
+        if (has) body.classList.add('stale'); else body.replaceChildren(h('div', { class: 'empty live' }, art(MODELS[id].art, true, mine), 'Reading the signal…'));
         el.classList.add('busy'); reveal();
         try {
           const r = await request();
@@ -1303,7 +1402,18 @@
     const major = b[6], len = major === 1 ? b[8] | (b[9] << 8) : (b[8] | (b[9] << 8) | (b[10] << 16) | (b[11] << 24)), off = major === 1 ? 10 : 12;
     const head = new TextDecoder().decode(b.slice(off, off + len));
     const shape = (head.match(/'shape':\s*\(([^)]*)\)/) || [])[1];
-    return { shape: shape ? shape.split(',').map(x => x.trim()).filter(Boolean).map(Number) : null, dtype: (head.match(/'descr':\s*'([^']*)'/) || [])[1] };
+    return { shape: shape ? shape.split(',').map(x => x.trim()).filter(Boolean).map(Number) : null, dtype: (head.match(/'descr':\s*'([^']*)'/) || [])[1], from: off + len, rows: /'fortran_order':\s*False/.test(head) };
+  }
+  const drawable = capture => { try { return ownWalk(capture); } catch (e) { console.error(e); return null; } };   // a drawing never stands in the way of a result
+  // The walk in a .npy or capture .json file, for the drawing only. null if it cannot be drawn: the file is still sent as it is.
+  async function walkIn(file) {
+    try {
+      if (/\.json$/i.test(file.name)) return file.size > 32 * 1048576 ? null : ownWalk(JSON.parse(await file.text()));
+      const inf = /\.npy$/i.test(file.name) && await npyInfo(file), wide = inf && { '<f4': 4, '<f8': 8 }[inf.dtype]; if (!wide || !inf.rows || !inf.shape) return null;
+      const [many, a, b] = inf.shape, per = a === 33 ? b : a % 33 ? 0 : a / 33; if (!(per >= 2 && per <= 5) || inf.shape.length !== (a === 33 ? 3 : 2)) return null;
+      const n = Math.min(many, 1800), raw = await file.slice(inf.from, inf.from + n * 33 * per * wide).arrayBuffer(), v = wide === 4 ? new Float32Array(raw) : new Float64Array(raw);
+      return ownWalk({ keypoints: Array.from({ length: n }, (_, i) => Array.from({ length: 33 }, (_, j) => [v[(i * 33 + j) * per], v[(i * 33 + j) * per + 1]])) });
+    } catch { return null; }
   }
 
   // ======================================================================= live camera: a walk becomes 33 body points per picture
@@ -1507,7 +1617,7 @@
   }
 
   function buildGaitPace(id) {
-    let file = null, trainFps = 60, engine = null;
+    let file = null, trainFps = 60, engine = null, walk = Promise.resolve(null);   // walk: the chosen file's, for the drawing
     const result = resultPane(id);
     const meta = h('div', {});
     const isVideo = p => /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(p);
@@ -1520,7 +1630,7 @@
       const pick = list.find(x => /\.json$/i.test(x.path)) || list.find(x => isVideo(x.path)) || list.find(x => /\.npy$/i.test(x.path));
       return pick || { error: 'No pose file here. Expected a capture folder, raw_capture.json, a .npy pose array or a walking video.' };
     }
-    const dz = dropzone({ accept: '.npy,.json', label: 'Capture folder, raw_capture.json, pose array (.npy) or a walking video', folder: true, resolve: choose, onFile: f => { file = f; describe(); } });
+    const dz = dropzone({ accept: '.npy,.json', label: 'Capture folder, raw_capture.json, pose array (.npy) or a walking video', folder: true, resolve: choose, onFile: f => { file = f; describe(); const w = walk = f ? walkIn(f) : Promise.resolve(null); w.then(own => { if (w === walk) result.own(own); }); } });
 
     // What the server will do with this clip: resample to the training rate, then pad or cut to 300.
     function plan(T, srcFps, how, spanSecs) {
@@ -1570,18 +1680,19 @@
 
     const runBtn = h('button', { class: 'btn primary' }, 'Analyze');
     const runStatus = h('span', { class: 'status-text' });
-    runBtn.addEventListener('click', () => {
+    runBtn.addEventListener('click', async () => {
       if (!file) { result.show(notice('idle', 'Choose a pose file first.')); return; }
-      score(runBtn, file);
+      const f = file; score(runBtn, await walk, f);
     });
-    function score(btn, ...files) {
+    function score(btn, own, ...files) {
+      result.own(own);
       return result.run(btn, runStatus, async () => {
         const all = [];
         for (const f of files) { const fd = new FormData(); fd.append('file', f, f.name); all.push(await api(id, endpoint(id, 'predict', '/api/v1/analyze'), { method: 'POST', body: fd, timeout: 600000 })); }
         if (all.length === 1) return all[0];
         const p = all.reduce((sum, r) => sum + num(r.prob_asd), 0) / all.length, thr = num(all[0].threshold);
         return { prediction: p >= thr ? 'ASD' : 'TD', prob_asd: p, threshold: thr, warnings: [...new Set(all.flatMap(r => r.warnings || []))], parts: all };   // one walk in several parts: their average
-      }, renderPace);
+      }, r => renderPace(r, own));
     }
     const camBtn = h('button', { class: 'btn' }, 'Use the camera');
     camBtn.addEventListener('click', async () => {
@@ -1589,8 +1700,8 @@
       if (!window.OffscreenCanvas || !window.createImageBitmap) { result.show(notice('idle', 'This browser is too old for the live camera. Upload a file instead.')); return; }
       if (!await result.may(camBtn)) return;
       try {
-        const walk = await recordWalk();
-        if (walk) await score(camBtn, ...walk.map((w, i) => new File([JSON.stringify(w)], `camera_walk_${i + 1}.json`, { type: 'application/json' })));
+        const parts = await recordWalk();
+        if (parts) await score(camBtn, drawable(parts.reduce((a, b) => b.keypoints.length > a.keypoints.length ? b : a)), ...parts.map((w, i) => new File([JSON.stringify(w)], `camera_walk_${i + 1}.json`, { type: 'application/json' })));
       } catch (e) { result.show(notice('crit', e.message)); }
     });
     const input = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, 'Recording')),
@@ -1609,11 +1720,12 @@
     };
   }
 
-  function renderPace(r) {
+  function renderPace(r, own) {
     const p = num(r.prob_asd), thr = num(r.threshold);
     const pos = String(r.prediction).toUpperCase() === 'ASD';
     const sub = line([versus(p, thr), r.probability_sd != null && `±${pct(r.probability_sd)} across ${r.n_models} models`, r.parts && 'average of the whole walk']);
-    const out = [hero(pos ? 'crit' : 'good', pos ? 'ASD-like gait pattern' : 'Typical gait pattern', { value: pct(p), what: 'probability of ASD', sub }), gauge(p, thr, 'Probability of ASD')];
+    const head = hero(pos ? 'crit' : 'good', pos ? 'ASD-like gait pattern' : 'Typical gait pattern', { value: pct(p), what: 'probability of ASD', sub });
+    const out = [own ? h('div', { class: 'beside' }, head, art('pace', false, own, true)) : head, gauge(p, thr, 'Probability of ASD')];
     if (r.risk_level) out.push(meter('Consensus across folds', num(r.consensus_agreement) > 1 ? num(r.consensus_agreement) / 100 : r.consensus_agreement, { note: `risk level ${r.risk_level}` }));
 
     if (Array.isArray(r.member_probabilities) && r.member_probabilities.length > 1)
